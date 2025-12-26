@@ -1,38 +1,71 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+import { db } from "./db";
+import { invoices, fraudReports, type Invoice, type InsertInvoice, type FraudReport, type InsertFraudReport } from "@shared/schema";
+import { eq, and, sql } from "drizzle-orm";
+import { authStorage } from "./replit_integrations/auth";
+import { chatStorage } from "./replit_integrations/chat";
 
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  // Auth & Chat (inherit or compose)
+  getUser: typeof authStorage.getUser;
+  upsertUser: typeof authStorage.upsertUser;
+  // Invoices
+  createInvoices(invoicesData: InsertInvoice[]): Promise<Invoice[]>;
+  getInvoices(userId: string): Promise<Invoice[]>;
+  updateInvoiceStatus(id: number, status: string, details?: string, matchedId?: number): Promise<Invoice>;
+  // Fraud
+  createFraudReport(report: InsertFraudReport): Promise<FraudReport>;
+  getFraudReports(userId: string): Promise<FraudReport[]>;
+  // Chat
+  getConversation: typeof chatStorage.getConversation;
+  getAllConversations: typeof chatStorage.getAllConversations;
+  createConversation: typeof chatStorage.createConversation;
+  deleteConversation: typeof chatStorage.deleteConversation;
+  getMessagesByConversation: typeof chatStorage.getMessagesByConversation;
+  createMessage: typeof chatStorage.createMessage;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
+export class DatabaseStorage implements IStorage {
+  // Auth delegates
+  getUser = authStorage.getUser;
+  upsertUser = authStorage.upsertUser;
+  
+  // Chat delegates
+  getConversation = chatStorage.getConversation;
+  getAllConversations = chatStorage.getAllConversations;
+  createConversation = chatStorage.createConversation;
+  deleteConversation = chatStorage.deleteConversation;
+  getMessagesByConversation = chatStorage.getMessagesByConversation;
+  createMessage = chatStorage.createMessage;
 
-  constructor() {
-    this.users = new Map();
+  async createInvoices(invoicesData: InsertInvoice[]): Promise<Invoice[]> {
+    if (invoicesData.length === 0) return [];
+    return await db.insert(invoices).values(invoicesData).returning();
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async getInvoices(userId: string): Promise<Invoice[]> {
+    return await db.select().from(invoices).where(eq(invoices.userId, userId));
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async updateInvoiceStatus(id: number, status: string, details?: string, matchedId?: number): Promise<Invoice> {
+    const [updated] = await db.update(invoices)
+      .set({ 
+        status: status as any, 
+        discrepancyDetails: details,
+        matchedInvoiceId: matchedId 
+      })
+      .where(eq(invoices.id, id))
+      .returning();
+    return updated;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+  async createFraudReport(report: InsertFraudReport): Promise<FraudReport> {
+    const [newReport] = await db.insert(fraudReports).values(report).returning();
+    return newReport;
+  }
+
+  async getFraudReports(userId: string): Promise<FraudReport[]> {
+    return await db.select().from(fraudReports).where(eq(fraudReports.userId, userId));
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
